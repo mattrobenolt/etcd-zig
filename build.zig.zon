@@ -9,11 +9,12 @@
             .url = "https://baskingspot.dev/grpc/v0.3.3.tar.gz",
             .hash = "grpc-0.3.3-t3Pkty6bBQCPISm17MxWIdj2fGbl092l4GsGRP1Kwtml",
         },
-        // The typed message codec. Pinned past v0.2.0: the etcd Watch
-        // request is a oneof, and the tag does not carry oneof support.
+        // The typed message codec, at the v0.3.0 release. Its oneof support
+        // is what the etcd Watch request needs, and the release carries the
+        // linear repeated-field decode.
         .protobuf = .{
-            .url = "git+https://github.com/baskingspot/protobuf#2ca73c26d990d4d57236d5e849dfdc36b6c6c5f8",
-            .hash = "protobuf-0.2.0-cwbb_Uz-AgDC-kSCpmwFs9u660K7yOPJIQq_13noWLna",
+            .url = "https://baskingspot.dev/protobuf/v0.3.0.tar.gz",
+            .hash = "protobuf-0.3.0-cwbb_dIEAwDjSyKKCWVhO__A_tFKCsT1Ww4hWfLDMEid",
         },
         // Deadlines, durations, and the compact time values gRPC carries.
         .stdx = .{
