@@ -23,6 +23,7 @@ const endpoint_mod = @import("endpoint.zig");
 const Endpoint = endpoint_mod.Endpoint;
 const etcdserverpb = @import("etcdserverpb.zig");
 const KeyRange = @import("range.zig").KeyRange;
+const mvccpb = @import("mvccpb.zig");
 const watch_service = @import("client.zig").watch_service;
 
 const log = std.log.scoped(.etcd_watch);
@@ -80,6 +81,11 @@ pub const Options = struct {
     /// is set; zero disables the `created` timeout when `progress_interval` is
     /// `.none`.
     progress_timeout: time.Duration = .fromSecondsComptime(10),
+    /// The largest watch message the stream accepts. Null keeps gRPC's 4 MiB
+    /// default. The watch asks etcd to split large responses into fragments
+    /// below `--max-request-bytes` (1.5 MiB by default); raise this when the
+    /// server sets that flag above 4 MiB, or a large catch-up never arrives.
+    message_limit: ?u32 = null,
 };
 
 const OwnedTarget = struct {
@@ -128,6 +134,7 @@ pub const Watcher = struct {
     keepalive: grpc.KeepAlive,
     progress_interval: time.OptionalDuration,
     progress_timeout: time.Duration,
+    message_limit: ?u32,
     last_revision: i64,
     awaiting_created: bool = false,
     progress_pending: bool = false,
@@ -192,6 +199,7 @@ pub const Watcher = struct {
             .keepalive = options.keepalive,
             .progress_interval = options.progress_interval,
             .progress_timeout = options.progress_timeout,
+            .message_limit = options.message_limit,
             .last_revision = 0,
         };
     }
@@ -295,8 +303,8 @@ pub const Watcher = struct {
         } } });
     }
 
-    /// The highest revision seen in a response header, or the starting
-    /// revision before the first response.
+    /// The revision through which every event was delivered, or the starting
+    /// revision before the first response. A reconnect resumes one past it.
     pub fn lastRevision(self: *const Watcher) i64 {
         return if (self.last_revision != 0) self.last_revision else self.start_revision;
     }
@@ -310,34 +318,47 @@ pub const Watcher = struct {
 
     fn read(self: *Watcher) !Next {
         const stream = if (self.stream) |*stream| stream else return error.NotConnected;
+        const first = try self.receive(stream) orelse return .closed;
+        var parsed = try decodeResponse(self.gpa, first);
+        errdefer parsed.deinit();
+
+        // etcd splits a large response into fragments and sets `fragment` on
+        // all but the last. One revision can span two fragments, so only the
+        // whole response is safe to deliver and to resume after. Copy the
+        // events once at the end: growing the slice per fragment is quadratic.
+        if (parsed.value.fragment) {
+            const arena = parsed.arena.allocator();
+            var parts: std.ArrayList([]const mvccpb.Event) = .empty;
+            try parts.append(arena, parsed.value.events);
+            while (parsed.value.fragment) {
+                const bytes = try self.receive(stream) orelse {
+                    parsed.deinit();
+                    return .closed;
+                };
+                try parts.append(arena, try decodeFragment(&parsed, bytes));
+            }
+            parsed.value.events = try mem.concat(arena, mvccpb.Event, parts.items);
+        }
+
+        if (parsed.value.created) self.awaiting_created = false;
+        self.observe(parsed.value);
+        return .{ .response = parsed };
+    }
+
+    /// The next message on the stream, or null when the stream ended. The
+    /// bytes are valid until the next call.
+    fn receive(self: *Watcher, stream: *grpc.Stream) !?[]const u8 {
         while (true) {
             if (try stream.nextMessage()) |message| {
-                var reader: Io.Reader = .fixed(message.bytes);
-                const parsed = pb.decode(
-                    etcdserverpb.WatchResponse,
-                    self.gpa,
-                    &reader,
-                    .{},
-                ) catch |err| {
-                    // Do not skip a frame: later frames would advance the
-                    // resume revision past its events. Tear the stream down so
-                    // `nextEvent` reports `.reconnecting` and the caller
-                    // replays from the last applied revision.
-                    log.warn("watch decode failed: {s}; reconnecting", .{@errorName(err)});
-                    return err;
-                };
-
                 const now: time.Timestamp = try .fromStd(Io.Clock.now(.awake, self.io));
-                if (parsed.value.created) self.awaiting_created = false;
                 self.progress_pending = false;
                 self.progress_deadline = .none;
                 self.last_response_at = try .init(now);
-                self.observe(parsed.value);
-                return .{ .response = parsed };
+                return message.bytes;
             }
 
             if (stream.result()) |result| {
-                if (result.code == .ok) return .closed;
+                if (result.code == .ok) return null;
                 log.warn("watch stream ended: {s} {s}", .{
                     @tagName(result.code),
                     result.message,
@@ -347,11 +368,12 @@ pub const Watcher = struct {
                 if (auth.needsReauth(result.message) and self.credentials == null) {
                     return error.AuthenticationRequired;
                 }
-                return .closed;
+                if (messageTooLarge(result.code, result.message)) return error.MessageTooLarge;
+                return null;
             }
 
             const wait_deadline = try self.checkProgress(stream);
-            if (!try stream.advanceUntil(wait_deadline)) return .closed;
+            if (!try stream.advanceUntil(wait_deadline)) return null;
         }
     }
 
@@ -435,7 +457,9 @@ pub const Watcher = struct {
             try session.client.setToken(token);
         }
 
-        session.calls[0] = try session.client.open(watch_service, "Watch", .{});
+        session.calls[0] = try session.client.open(watch_service, "Watch", .{
+            .message_limit = self.message_limit,
+        });
         errdefer session.calls[0].deinit();
 
         var stream = session.client.stream(&session.calls[0], session.calls[0..]);
@@ -472,6 +496,7 @@ pub const Watcher = struct {
             .start_revision = start_revision,
             .prev_kv = self.prev_kv,
             .progress_notify = self.progress_notify,
+            .fragment = true,
         } } });
     }
 
@@ -513,6 +538,13 @@ pub const Watcher = struct {
             }
             return;
         }
+        // A catch-up batch holds at most 1000 revisions but carries the
+        // store's current revision in its header. Resume after the last event,
+        // or a reconnect skips the rest of the history.
+        if (response.events.len > 0) {
+            self.last_revision = response.events[response.events.len - 1].kv.mod_revision;
+            return;
+        }
         const header = response.header orelse return;
         if (header.revision > self.last_revision) self.last_revision = header.revision;
     }
@@ -542,6 +574,46 @@ pub const Watcher = struct {
     }
 };
 
+fn decodeResponse(gpa: Allocator, bytes: []const u8) !pb.Parsed(etcdserverpb.WatchResponse) {
+    var reader: Io.Reader = .fixed(bytes);
+    return pb.decode(etcdserverpb.WatchResponse, gpa, &reader, .{}) catch |err| {
+        // Do not skip a frame: later frames would advance the resume revision
+        // past its events. Tear the stream down so `nextEvent` reports
+        // `.reconnecting` and the caller replays from the last applied revision.
+        log.warn("watch decode failed: {s}; reconnecting", .{@errorName(err)});
+        return err;
+    };
+}
+
+/// Decodes the next fragment into `parsed`'s arena, carries its `fragment`
+/// flag over, and returns its events.
+fn decodeFragment(
+    parsed: *pb.Parsed(etcdserverpb.WatchResponse),
+    bytes: []const u8,
+) ![]const mvccpb.Event {
+    const arena = parsed.arena.allocator();
+    var reader: Io.Reader = .fixed(bytes);
+    const fragment = pb.decodeLeaky(etcdserverpb.WatchResponse, arena, &reader, .{}) catch |err| {
+        log.warn("watch decode failed: {s}; reconnecting", .{@errorName(err)});
+        return err;
+    };
+    if (fragment.watch_id != parsed.value.watch_id or fragment.created or fragment.canceled) {
+        log.warn("watch fragment does not continue watch {d}; reconnecting", .{
+            parsed.value.watch_id,
+        });
+        return error.WatchFragmentMismatch;
+    }
+    parsed.value.fragment = fragment.fragment;
+    return fragment.events;
+}
+
+/// The status grpc sets when a message exceeds the receive limit. The text is
+/// the only marker: etcd's "too many requests" and a peer's ENHANCE_YOUR_CALM
+/// reset share the code.
+fn messageTooLarge(code: grpc.status.Code, message: []const u8) bool {
+    return code == .resource_exhausted and mem.eql(u8, message, "response message too large");
+}
+
 fn isFatal(err: anyerror) bool {
     return switch (err) {
         error.OutOfMemory,
@@ -569,6 +641,81 @@ test "observe ignores the create response revision on historical watches and ado
     live.last_revision = 0;
     live.observe(.{ .created = true, .header = .{ .revision = 42 } });
     try testing.expectEqual(@as(i64, 42), live.last_revision);
+}
+
+test "observe resumes after the last event, not the batch header" {
+    var watcher: Watcher = undefined;
+    watcher.start_revision = 10;
+    watcher.last_revision = 0;
+    const events = [_]mvccpb.Event{
+        .{ .kv = .{ .key = "a", .mod_revision = 10 } },
+        .{ .kv = .{ .key = "b", .mod_revision = 12 } },
+    };
+    watcher.observe(.{ .header = .{ .revision = 900 }, .events = &events });
+    try testing.expectEqual(@as(i64, 12), watcher.last_revision);
+    // A progress response has no events; its header is the resume point.
+    watcher.observe(.{ .header = .{ .revision = 900 } });
+    try testing.expectEqual(@as(i64, 900), watcher.last_revision);
+}
+
+fn encodeResponse(gpa: Allocator, response: etcdserverpb.WatchResponse) ![]u8 {
+    var out: Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    try pb.encode(etcdserverpb.WatchResponse, response, .{}, &out.writer);
+    return out.toOwnedSlice();
+}
+
+test "decodeFragment returns each fragment's events until the last" {
+    const gpa = testing.allocator;
+    const first_events = [_]mvccpb.Event{
+        .{ .kv = .{ .key = "a", .mod_revision = 5 } },
+        .{ .kv = .{ .key = "b", .mod_revision = 6 } },
+    };
+    const last_events = [_]mvccpb.Event{.{ .kv = .{ .key = "c", .mod_revision = 6 } }};
+
+    const first = try encodeResponse(gpa, .{
+        .header = .{ .revision = 6 },
+        .watch_id = 3,
+        .fragment = true,
+        .events = &first_events,
+    });
+    defer gpa.free(first);
+    const last = try encodeResponse(gpa, .{
+        .header = .{ .revision = 6 },
+        .watch_id = 3,
+        .events = &last_events,
+    });
+    defer gpa.free(last);
+
+    var parsed = try decodeResponse(gpa, first);
+    defer parsed.deinit();
+    try testing.expect(parsed.value.fragment);
+    const rest = try decodeFragment(&parsed, last);
+
+    try testing.expect(!parsed.value.fragment);
+    try testing.expectEqual(@as(usize, 2), parsed.value.events.len);
+    try testing.expectEqual(@as(usize, 1), rest.len);
+    try testing.expectEqualStrings("c", rest[0].kv.key);
+}
+
+test "decodeFragment rejects a message from another watch" {
+    const gpa = testing.allocator;
+    const first = try encodeResponse(gpa, .{ .watch_id = 3, .fragment = true });
+    defer gpa.free(first);
+    const other = try encodeResponse(gpa, .{ .watch_id = 4 });
+    defer gpa.free(other);
+
+    var parsed = try decodeResponse(gpa, first);
+    defer parsed.deinit();
+    try testing.expectError(error.WatchFragmentMismatch, decodeFragment(&parsed, other));
+}
+
+test "messageTooLarge matches only grpc's receive-limit status" {
+    try testing.expect(messageTooLarge(.resource_exhausted, "response message too large"));
+    try testing.expect(!messageTooLarge(.resource_exhausted, "etcdserver: too many requests"));
+    // An RST_STREAM ENHANCE_YOUR_CALM maps to this code with no text.
+    try testing.expect(!messageTooLarge(.resource_exhausted, ""));
+    try testing.expect(!messageTooLarge(.unavailable, "response message too large"));
 }
 
 test "Watcher.init validates keepalive and progress options" {
