@@ -99,9 +99,14 @@ while (try watcher.next()) |response| {
 }
 ```
 
-`Watcher.next` tracks the last revision. It reconnects after a transport
-failure and starts the new watch at `last_revision + 1`. A server-side cancel
-ends the loop: `next` returns null.
+`Watcher.next` tracks the revision of the last delivered event. It reconnects
+after a transport failure and starts the new watch at `last_revision + 1`. A
+server-side cancel ends the loop: `next` returns null.
+
+The watch asks etcd to split large responses into fragments and joins them, so
+`next` always returns a whole response. A fragment over `message_limit` (4 MiB
+by default) ends the stream with `error.MessageTooLarge`; raise the limit when
+etcd runs with `--max-request-bytes` above it.
 
 Call `watcher.cancel(watch_id)` to stop a watch. The server sends a
 confirmation, and the next `next` call returns null.

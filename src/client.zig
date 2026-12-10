@@ -51,6 +51,8 @@ pub const OpenOptions = struct {
     /// A stream usually has no deadline. The default is `.none`.
     timeout: time.OptionalDuration = .none,
     headers: []const Header = &.{},
+    /// The largest message the stream accepts. Null keeps gRPC's 4 MiB default.
+    message_limit: ?u32 = null,
 };
 
 pub const Options = struct {
@@ -383,6 +385,7 @@ pub const Client = struct {
             .streaming = true,
             .timeout = options.timeout,
             .metadata = metadata,
+            .message_limit = options.message_limit,
         });
     }
 
