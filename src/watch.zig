@@ -324,13 +324,20 @@ pub const Watcher = struct {
 
         // etcd splits a large response into fragments and sets `fragment` on
         // all but the last. One revision can span two fragments, so only the
-        // whole response is safe to deliver and to resume after.
-        while (parsed.value.fragment) {
-            const bytes = try self.receive(stream) orelse {
-                parsed.deinit();
-                return .closed;
-            };
-            try appendFragment(&parsed, bytes);
+        // whole response is safe to deliver and to resume after. Copy the
+        // events once at the end: growing the slice per fragment is quadratic.
+        if (parsed.value.fragment) {
+            const arena = parsed.arena.allocator();
+            var parts: std.ArrayList([]const mvccpb.Event) = .empty;
+            try parts.append(arena, parsed.value.events);
+            while (parsed.value.fragment) {
+                const bytes = try self.receive(stream) orelse {
+                    parsed.deinit();
+                    return .closed;
+                };
+                try parts.append(arena, try decodeFragment(&parsed, bytes));
+            }
+            parsed.value.events = try mem.concat(arena, mvccpb.Event, parts.items);
         }
 
         if (parsed.value.created) self.awaiting_created = false;
@@ -578,8 +585,12 @@ fn decodeResponse(gpa: Allocator, bytes: []const u8) !pb.Parsed(etcdserverpb.Wat
     };
 }
 
-/// Merges the next fragment's events into `parsed`, in its arena.
-fn appendFragment(parsed: *pb.Parsed(etcdserverpb.WatchResponse), bytes: []const u8) !void {
+/// Decodes the next fragment into `parsed`'s arena, carries its `fragment`
+/// flag over, and returns its events.
+fn decodeFragment(
+    parsed: *pb.Parsed(etcdserverpb.WatchResponse),
+    bytes: []const u8,
+) ![]const mvccpb.Event {
     const arena = parsed.arena.allocator();
     var reader: Io.Reader = .fixed(bytes);
     const fragment = pb.decodeLeaky(etcdserverpb.WatchResponse, arena, &reader, .{}) catch |err| {
@@ -592,18 +603,15 @@ fn appendFragment(parsed: *pb.Parsed(etcdserverpb.WatchResponse), bytes: []const
         });
         return error.WatchFragmentMismatch;
     }
-    const events = try arena.alloc(mvccpb.Event, parsed.value.events.len + fragment.events.len);
-    @memcpy(events[0..parsed.value.events.len], parsed.value.events);
-    @memcpy(events[parsed.value.events.len..], fragment.events);
-    parsed.value.events = events;
     parsed.value.fragment = fragment.fragment;
+    return fragment.events;
 }
 
-/// A RESOURCE_EXHAUSTED status that etcd did not send. etcd prefixes its own
-/// statuses ("etcdserver: too many requests"); the local gRPC message limit
-/// does not.
+/// The status grpc sets when a message exceeds the receive limit. The text is
+/// the only marker: etcd's "too many requests" and a peer's ENHANCE_YOUR_CALM
+/// reset share the code.
 fn messageTooLarge(code: grpc.status.Code, message: []const u8) bool {
-    return code == .resource_exhausted and !mem.startsWith(u8, message, "etcdserver: ");
+    return code == .resource_exhausted and mem.eql(u8, message, "response message too large");
 }
 
 fn isFatal(err: anyerror) bool {
@@ -657,7 +665,7 @@ fn encodeResponse(gpa: Allocator, response: etcdserverpb.WatchResponse) ![]u8 {
     return out.toOwnedSlice();
 }
 
-test "appendFragment merges events until the last fragment" {
+test "decodeFragment returns each fragment's events until the last" {
     const gpa = testing.allocator;
     const first_events = [_]mvccpb.Event{
         .{ .kv = .{ .key = "a", .mod_revision = 5 } },
@@ -682,16 +690,15 @@ test "appendFragment merges events until the last fragment" {
     var parsed = try decodeResponse(gpa, first);
     defer parsed.deinit();
     try testing.expect(parsed.value.fragment);
-    try appendFragment(&parsed, last);
+    const rest = try decodeFragment(&parsed, last);
 
     try testing.expect(!parsed.value.fragment);
-    try testing.expectEqual(@as(usize, 3), parsed.value.events.len);
-    try testing.expectEqualStrings("a", parsed.value.events[0].kv.key);
-    try testing.expectEqualStrings("b", parsed.value.events[1].kv.key);
-    try testing.expectEqualStrings("c", parsed.value.events[2].kv.key);
+    try testing.expectEqual(@as(usize, 2), parsed.value.events.len);
+    try testing.expectEqual(@as(usize, 1), rest.len);
+    try testing.expectEqualStrings("c", rest[0].kv.key);
 }
 
-test "appendFragment rejects a message from another watch" {
+test "decodeFragment rejects a message from another watch" {
     const gpa = testing.allocator;
     const first = try encodeResponse(gpa, .{ .watch_id = 3, .fragment = true });
     defer gpa.free(first);
@@ -700,12 +707,14 @@ test "appendFragment rejects a message from another watch" {
 
     var parsed = try decodeResponse(gpa, first);
     defer parsed.deinit();
-    try testing.expectError(error.WatchFragmentMismatch, appendFragment(&parsed, other));
+    try testing.expectError(error.WatchFragmentMismatch, decodeFragment(&parsed, other));
 }
 
-test "messageTooLarge separates the local limit from etcd's own status" {
+test "messageTooLarge matches only grpc's receive-limit status" {
     try testing.expect(messageTooLarge(.resource_exhausted, "response message too large"));
     try testing.expect(!messageTooLarge(.resource_exhausted, "etcdserver: too many requests"));
+    // An RST_STREAM ENHANCE_YOUR_CALM maps to this code with no text.
+    try testing.expect(!messageTooLarge(.resource_exhausted, ""));
     try testing.expect(!messageTooLarge(.unavailable, "response message too large"));
 }
 

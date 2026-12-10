@@ -328,14 +328,15 @@ fn deletePrefix(client: *etcd.Client, prefix: []const u8) !void {
     _ = try deleted.tryValue();
 }
 
-/// Reads events from `watcher` until `count` events arrive. A reconnect fails
+/// Reads events from `watcher` until the event at `last_revision` arrives,
+/// then checks that `count` events came in revision order. A reconnect fails
 /// the test: each reconnect replays from the same revision, so a watch that
 /// cannot take a response never makes progress.
 fn expectEvents(watcher: *etcd.Watcher, count: usize, last_revision: i64) !void {
     var seen: usize = 0;
     var previous: i64 = 0;
     var responses: usize = 0;
-    while (seen < count) : (responses += 1) {
+    while (previous < last_revision) : (responses += 1) {
         if (responses == count + 16) return error.TooManyResponses;
         switch (try watcher.nextEvent()) {
             .response => |response| {
@@ -356,8 +357,8 @@ fn expectEvents(watcher: *etcd.Watcher, count: usize, last_revision: i64) !void 
             .stopped => return error.UnexpectedStop,
         }
     }
-    try expectEqual(count, seen);
     try expectEqual(last_revision, previous);
+    try expectEqual(count, seen);
 }
 
 test "integration: watch replays history larger than the gRPC message limit" {
@@ -403,7 +404,30 @@ test "integration: watch resumes after the last delivered event of a catch-up ba
     });
     defer watcher.deinit();
 
-    try expectEvents(&watcher, count, revisions.last);
+    var first_batch: usize = 0;
+    while (first_batch == 0) {
+        switch (try watcher.nextEvent()) {
+            .response => |response| {
+                var parsed = response;
+                defer parsed.deinit();
+                first_batch = parsed.value.events.len;
+            },
+            .reconnecting => |err| return err,
+            .stopped => return error.UnexpectedStop,
+        }
+    }
+    try expect(first_batch < count);
+
+    // A reconnect starts at lastRevision() + 1, so a watch from there must see
+    // exactly the rest. The sentinel ends the read even if history was skipped.
+    var resumed = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+        .target = .{ .prefix = prefix },
+        .start_revision = watcher.lastRevision() + 1,
+    });
+    defer resumed.deinit();
+    const sentinel = try putKeys(&client, prefix ++ "sentinel/", 1, "v");
+
+    try expectEvents(&resumed, count - first_batch + 1, sentinel.last);
 }
 
 test "integration: watch reports a message over its limit as MessageTooLarge" {
