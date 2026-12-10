@@ -294,3 +294,149 @@ test "integration: quiet watch receives client-driven progress probes" {
         }
     }
 }
+
+/// Puts `count` keys `<prefix>NNNN` with `value` and returns the revisions of
+/// the first and the last put.
+fn putKeys(
+    client: *etcd.Client,
+    prefix: []const u8,
+    count: usize,
+    value: []const u8,
+) !struct { first: i64, last: i64 } {
+    var first: i64 = 0;
+    var last: i64 = 0;
+    var key_buffer: [64]u8 = undefined;
+    for (0..count) |index| {
+        const key = try std.mem.print(&key_buffer, "{s}{d:0>4}", .{ prefix, index });
+        var put = try client.put(.{ .key = key, .value = value }, .{});
+        defer put.deinit();
+        const revision = (try put.tryValue()).header.?.revision;
+        if (first == 0) first = revision;
+        last = revision;
+    }
+    return .{ .first = first, .last = last };
+}
+
+/// Deletes every key under a prefix that ends in '/'.
+fn deletePrefix(client: *etcd.Client, prefix: []const u8) !void {
+    var end_buffer: [64]u8 = undefined;
+    const range_end = end_buffer[0..prefix.len];
+    @memcpy(range_end, prefix);
+    range_end[range_end.len - 1] += 1;
+    var deleted = try client.deleteRange(.{ .key = prefix, .range_end = range_end }, .{});
+    defer deleted.deinit();
+    _ = try deleted.tryValue();
+}
+
+/// Reads events from `watcher` until `count` events arrive. A reconnect fails
+/// the test: each reconnect replays from the same revision, so a watch that
+/// cannot take a response never makes progress.
+fn expectEvents(watcher: *etcd.Watcher, count: usize, last_revision: i64) !void {
+    var seen: usize = 0;
+    var previous: i64 = 0;
+    var responses: usize = 0;
+    while (seen < count) : (responses += 1) {
+        if (responses == count + 16) return error.TooManyResponses;
+        switch (try watcher.nextEvent()) {
+            .response => |response| {
+                var parsed = response;
+                defer parsed.deinit();
+                try expect(!parsed.value.fragment);
+                for (parsed.value.events) |event| {
+                    try expect(event.kv.mod_revision > previous);
+                    previous = event.kv.mod_revision;
+                }
+                seen += parsed.value.events.len;
+                if (parsed.value.events.len > 0) {
+                    const last_event = parsed.value.events[parsed.value.events.len - 1];
+                    try expectEqual(last_event.kv.mod_revision, watcher.lastRevision());
+                }
+            },
+            .reconnecting => |err| return err,
+            .stopped => return error.UnexpectedStop,
+        }
+    }
+    try expectEqual(count, seen);
+    try expectEqual(last_revision, previous);
+}
+
+test "integration: watch replays history larger than the gRPC message limit" {
+    const prefix = "integration/large-history/";
+    // 300 x 20 KiB is about 6 MiB of events in one catch-up batch: over the
+    // 4 MiB receive limit, under etcd's 1000-revision batch cap.
+    const count = 300;
+    const value: [20 * 1024]u8 = @splat('x');
+
+    var client: etcd.Client = undefined;
+    try connect(&client);
+    defer client.deinit();
+    defer deletePrefix(&client, prefix) catch {};
+
+    const revisions = try putKeys(&client, prefix, count, &value);
+
+    var watcher = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+        .target = .{ .prefix = prefix },
+        .start_revision = revisions.first,
+    });
+    defer watcher.deinit();
+
+    try expectEvents(&watcher, count, revisions.last);
+}
+
+test "integration: watch resumes after the last delivered event of a catch-up batch" {
+    const prefix = "integration/catch-up-batches/";
+    // etcd sends catch-up history in batches of at most 1000 revisions, each
+    // stamped with the store's current revision. More than one batch makes
+    // the header revision run ahead of the delivered events.
+    const count = 1200;
+
+    var client: etcd.Client = undefined;
+    try connect(&client);
+    defer client.deinit();
+    defer deletePrefix(&client, prefix) catch {};
+
+    const revisions = try putKeys(&client, prefix, count, "v");
+
+    var watcher = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+        .target = .{ .prefix = prefix },
+        .start_revision = revisions.first,
+    });
+    defer watcher.deinit();
+
+    try expectEvents(&watcher, count, revisions.last);
+}
+
+test "integration: watch reports a message over its limit as MessageTooLarge" {
+    const prefix = "integration/over-limit/";
+    // Two 128 KiB events make one response, which etcd does not split because
+    // it is under 1.5 MiB. The watcher accepts at most 64 KiB.
+    const value: [128 * 1024]u8 = @splat('x');
+
+    var client: etcd.Client = undefined;
+    try connect(&client);
+    defer client.deinit();
+    defer deletePrefix(&client, prefix) catch {};
+
+    const revisions = try putKeys(&client, prefix, 2, &value);
+
+    var watcher = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+        .target = .{ .prefix = prefix },
+        .start_revision = revisions.first,
+        .message_limit = 64 * 1024,
+    });
+    defer watcher.deinit();
+
+    var responses: usize = 0;
+    while (responses < 4) : (responses += 1) {
+        switch (try watcher.nextEvent()) {
+            .response => |response| {
+                var parsed = response;
+                defer parsed.deinit();
+                try expectEqual(@as(usize, 0), parsed.value.events.len);
+            },
+            .reconnecting => |err| return expectEqual(error.MessageTooLarge, err),
+            .stopped => return error.UnexpectedStop,
+        }
+    }
+    return error.TooManyResponses;
+}
