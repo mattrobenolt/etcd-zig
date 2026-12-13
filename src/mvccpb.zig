@@ -5,6 +5,7 @@
 
 const pb = @import("protobuf");
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const KeyValue = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .key = pb.bytes(1),
@@ -23,6 +24,7 @@ pub const KeyValue = struct {
     lease: i64 = 0,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const Event = struct {
     pub const Type = enum(i32) {
         put = 0,

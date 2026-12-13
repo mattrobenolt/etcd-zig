@@ -10,6 +10,7 @@ const Io = std.Io;
 const mem = std.mem;
 const crypto = std.crypto;
 const testing = std.testing;
+const assert = std.debug.assert;
 const Allocator = mem.Allocator;
 const ArenaAllocator = std.heap.ArenaAllocator;
 
@@ -39,6 +40,7 @@ pub const cluster_service = "etcdserverpb.Cluster";
 /// The most extra metadata fields one call may carry, not counting the token.
 pub const max_headers = 8;
 
+// ast-grep-ignore: public-struct-field-default -- options bag: a call sets a deadline or header
 pub const CallOptions = struct {
     /// The deadline for a unary call. Five seconds keeps a dead server from
     /// hanging the caller; set `.none` for an unbounded wait.
@@ -47,6 +49,7 @@ pub const CallOptions = struct {
     headers: []const Header = &.{},
 };
 
+// ast-grep-ignore: public-struct-field-default -- options bag: a stream overrides one knob
 pub const OpenOptions = struct {
     /// A stream usually has no deadline. The default is `.none`.
     timeout: time.OptionalDuration = .none,
@@ -55,6 +58,7 @@ pub const OpenOptions = struct {
     message_limit: ?u32 = null,
 };
 
+// ast-grep-ignore: public-struct-field-default -- options bag: Client.init callers override knobs
 pub const Options = struct {
     /// The space one unary response may use, for the message and the status
     /// text. Four MiB matches gRPC's default receive limit.
@@ -105,9 +109,9 @@ pub const Client = struct {
     gpa: Allocator,
     endpoint: []u8,
     transport: grpc.Client,
-    auth_token: ?[]u8 = null,
-    request_buffer: std.ArrayList(u8) = .empty,
-    reply_buffer: []u8 = &.{},
+    auth_token: ?[]u8,
+    request_buffer: std.ArrayList(u8),
+    reply_buffer: []u8,
 
     /// On success the client owns the socket. On failure the caller keeps
     /// nothing and must not call `deinit`. The client wires internal pointers
@@ -419,7 +423,7 @@ pub const Client = struct {
 
         var writer: Io.Writer = .fixed(buffer);
         try pb.encode(T, value, .{}, &writer);
-        std.debug.assert(writer.buffered().len == size);
+        assert(writer.buffered().len == size);
         return writer.buffered();
     }
 

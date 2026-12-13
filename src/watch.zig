@@ -46,6 +46,7 @@ pub const Event = union(enum) {
     stopped,
 };
 
+// ast-grep-ignore: public-struct-field-default -- options bag: a watcher overrides one knob
 pub const Options = struct {
     target: KeyRange = .all,
     /// Zero watches live changes. A reconnect resumes from the last revision
@@ -136,15 +137,15 @@ pub const Watcher = struct {
     progress_timeout: time.Duration,
     message_limit: ?u32,
     last_revision: i64,
-    awaiting_created: bool = false,
-    progress_pending: bool = false,
-    last_response_at: time.OptionalTimestamp = .none,
-    progress_deadline: time.OptionalTimestamp = .none,
-    session: ?*Session = null,
-    stream: ?grpc.Stream = null,
-    stopped: std.atomic.Value(bool) = .init(false),
+    awaiting_created: bool,
+    progress_pending: bool,
+    last_response_at: time.OptionalTimestamp,
+    progress_deadline: time.OptionalTimestamp,
+    session: ?*Session,
+    stream: ?grpc.Stream,
+    stopped: std.atomic.Value(bool),
     /// Serializes the session pointer between the watch thread and stop().
-    session_lock: Io.Mutex = .init,
+    session_lock: Io.Mutex,
 
     pub fn init(
         gpa: Allocator,
@@ -201,6 +202,14 @@ pub const Watcher = struct {
             .progress_timeout = options.progress_timeout,
             .message_limit = options.message_limit,
             .last_revision = 0,
+            .awaiting_created = false,
+            .progress_pending = false,
+            .last_response_at = .none,
+            .progress_deadline = .none,
+            .session = null,
+            .stream = null,
+            .stopped = .init(false),
+            .session_lock = .init,
         };
     }
 
