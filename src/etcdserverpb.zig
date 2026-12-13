@@ -9,6 +9,7 @@ const pb = @import("protobuf");
 
 const mvccpb = @import("mvccpb.zig");
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const ResponseHeader = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .cluster_id = pb.field(1),
@@ -25,6 +26,7 @@ pub const ResponseHeader = struct {
 
 // -- KV ---------------------------------------------------------------------
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const RangeRequest = struct {
     pub const SortOrder = enum(i32) {
         none = 0,
@@ -71,6 +73,7 @@ pub const RangeRequest = struct {
     max_create_revision: i64 = 0,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const RangeResponse = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .header = pb.field(1),
@@ -85,6 +88,7 @@ pub const RangeResponse = struct {
     count: i64 = 0,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const PutRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .key = pb.bytes(1),
@@ -113,6 +117,7 @@ pub const PutResponse = struct {
     prev_kv: ?mvccpb.KeyValue = null,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const DeleteRangeRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .key = pb.bytes(1),
@@ -125,6 +130,7 @@ pub const DeleteRangeRequest = struct {
     prev_kv: bool = false,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const DeleteRangeResponse = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .header = pb.field(1),
@@ -137,6 +143,7 @@ pub const DeleteRangeResponse = struct {
     prev_kvs: []const mvccpb.KeyValue = &.{},
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const CompactionRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .revision = pb.field(1),
@@ -157,6 +164,7 @@ pub const CompactionResponse = struct {
 
 // -- Watch ------------------------------------------------------------------
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const WatchCreateRequest = struct {
     pub const FilterType = enum(i32) {
         noput = 0,
@@ -184,6 +192,7 @@ pub const WatchCreateRequest = struct {
     fragment: bool = false,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const WatchCancelRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .watch_id = pb.field(1),
@@ -216,6 +225,7 @@ pub const WatchRequest = struct {
     request: ?WatchRequestUnion = null,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const WatchResponse = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .header = pb.field(1),
@@ -240,6 +250,7 @@ pub const WatchResponse = struct {
 
 // -- Lease ------------------------------------------------------------------
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const LeaseGrantRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .ttl = pb.field(1),
@@ -250,6 +261,7 @@ pub const LeaseGrantRequest = struct {
     id: i64 = 0,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const LeaseGrantResponse = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .header = pb.field(1),
@@ -264,6 +276,7 @@ pub const LeaseGrantResponse = struct {
     error_message: []const u8 = "",
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const LeaseRevokeRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .id = pb.field(1),
@@ -280,6 +293,7 @@ pub const LeaseRevokeResponse = struct {
     header: ?ResponseHeader = null,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const LeaseTimeToLiveRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .id = pb.field(1),
@@ -290,6 +304,7 @@ pub const LeaseTimeToLiveRequest = struct {
     keys: bool = false,
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const LeaseTimeToLiveResponse = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .header = pb.field(1),
@@ -308,6 +323,7 @@ pub const LeaseTimeToLiveResponse = struct {
 
 // -- Auth -------------------------------------------------------------------
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const AuthenticateRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .name = pb.string(1),
@@ -318,6 +334,7 @@ pub const AuthenticateRequest = struct {
     password: []const u8 = "",
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const AuthenticateResponse = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .header = pb.field(1),
@@ -334,6 +351,7 @@ pub const StatusRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{};
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const StatusResponse = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .header = pb.field(1),
@@ -362,6 +380,7 @@ pub const StatusResponse = struct {
 
 // -- Cluster ----------------------------------------------------------------
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const Member = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .id = pb.field(1),
@@ -382,6 +401,7 @@ pub const MemberListRequest = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{};
 };
 
+// ast-grep-ignore: public-struct-field-default -- protobuf: an absent field decodes to its default
 pub const MemberListResponse = struct {
     pub const protobuf: pb.Descriptor(@This()) = .{
         .header = pb.field(1),

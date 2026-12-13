@@ -99,5 +99,6 @@ fmt-check:
 
 lint:
     ziglint
+    baskingspot-lint src
 
 ci: fmt-check lint test

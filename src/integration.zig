@@ -5,6 +5,7 @@
 //! connection, so one test cannot leave the next one a poisoned session.
 
 const std = @import("std");
+const Io = std.Io;
 const testing = std.testing;
 const expect = testing.expect;
 const expectEqual = testing.expectEqual;
@@ -228,7 +229,7 @@ test "integration: stop unblocks an idle watch" {
 
     const Stopper = struct {
         fn run(w: *etcd.Watcher) void {
-            var threaded: std.Io.Threaded = .init_single_threaded;
+            var threaded: Io.Threaded = .init_single_threaded;
             defer threaded.deinit();
             const io = threaded.io();
             io.sleep(.fromNanoseconds(100 * std.time.ns_per_ms), .awake) catch {};

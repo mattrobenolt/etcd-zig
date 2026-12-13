@@ -13,6 +13,7 @@ const posix = @import("stdx").posix;
 /// TCP keepalive policy applied to dialed etcd sockets so a silently vanished
 /// peer (for example, a killed host without FIN/RST) fails the socket instead
 /// of leaving a blocking watch read hung forever.
+// ast-grep-ignore: public-struct-field-default -- options bag: a dialer overrides one socket knob
 pub const KeepAlive = struct {
     idle_sec: u32 = 5,
     interval_sec: u32 = 1,
