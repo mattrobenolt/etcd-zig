@@ -462,7 +462,7 @@ fn decodeReply(
     raw: grpc.Response,
 ) !Reply(T) {
     var reply: Reply(T) = .{
-        .status = .{ .code = raw.status.code },
+        .status = .init(raw.status.code),
         .arena = .init(gpa),
     };
     errdefer reply.arena.deinit();
