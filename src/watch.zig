@@ -7,9 +7,9 @@
 //! iteration; every transport failure is retried.
 
 const std = @import("std");
+const crypto = std.crypto;
 const Io = std.Io;
 const mem = std.mem;
-const crypto = std.crypto;
 const Allocator = mem.Allocator;
 const testing = std.testing;
 
@@ -19,12 +19,12 @@ const time = @import("stdx").time;
 
 const auth = @import("auth.zig");
 const Client = @import("client.zig").Client;
+const watch_service = @import("client.zig").watch_service;
 const endpoint_mod = @import("endpoint.zig");
 const Endpoint = endpoint_mod.Endpoint;
 const etcdserverpb = @import("etcdserverpb.zig");
-const KeyRange = @import("range.zig").KeyRange;
 const mvccpb = @import("mvccpb.zig");
-const watch_service = @import("client.zig").watch_service;
+const KeyRange = @import("range.zig").KeyRange;
 
 const log = std.log.scoped(.etcd_watch);
 
@@ -169,7 +169,7 @@ pub const Watcher = struct {
         const endpoint_copy = try gpa.dupe(u8, endpoint);
         errdefer gpa.free(endpoint_copy);
 
-        const target = try OwnedTarget.init(gpa, options.target);
+        const target: OwnedTarget = try .init(gpa, options.target);
         errdefer gpa.free(target.buffer);
 
         var credentials: ?auth.OwnedCredentials = null;
@@ -298,7 +298,9 @@ pub const Watcher = struct {
         defer self.session_lock.unlock(io);
         if (self.session) |session| {
             if (session.client.transport.socket) |*socket| {
-                socket.shutdown(io, .both) catch {};
+                socket.shutdown(io, .both) catch |err| {
+                    log.debug("watch socket shutdown failed: {s}", .{@errorName(err)});
+                };
             }
         }
     }
@@ -636,7 +638,7 @@ fn isFatal(err: anyerror) bool {
     };
 }
 
-test "observe ignores the create response revision on historical watches and adopts it on live start" {
+test "observe ignores create revision on historical watches and adopts it on live start" {
     var historical: Watcher = undefined;
     historical.start_revision = 5;
     historical.last_revision = 7;

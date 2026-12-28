@@ -6,17 +6,15 @@
 //! `Watcher` builds a reconnecting watch on top of those.
 
 const std = @import("std");
+const crypto = std.crypto;
+const assert = std.debug.assert;
+const ArenaAllocator = std.heap.ArenaAllocator;
 const Io = std.Io;
 const mem = std.mem;
-const crypto = std.crypto;
-const testing = std.testing;
-const assert = std.debug.assert;
 const Allocator = mem.Allocator;
-const ArenaAllocator = std.heap.ArenaAllocator;
+const testing = std.testing;
 
 const grpc = @import("grpc");
-/// The metadata field type grpc accepts; it is http.Header behind the alias.
-pub const Header = grpc.Header;
 const pb = @import("protobuf");
 const time = @import("stdx").time;
 
@@ -25,7 +23,10 @@ const endpoint_mod = @import("endpoint.zig");
 const Endpoint = endpoint_mod.Endpoint;
 const etcdserverpb = @import("etcdserverpb.zig");
 
+/// The metadata field type grpc accepts; it is http.Header behind the alias.
+pub const Header = grpc.Header;
 pub const KeepAlive = grpc.KeepAlive;
+
 pub const TcpKeepAlive = endpoint_mod.KeepAlive;
 
 const log = std.log.scoped(.etcd);
@@ -124,7 +125,7 @@ pub const Client = struct {
         endpoint: []const u8,
         options: Options,
     ) !void {
-        const parsed = try Endpoint.parse(endpoint);
+        const parsed: Endpoint = try .parse(endpoint);
 
         self.gpa = gpa;
         self.endpoint = &.{};

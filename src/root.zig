@@ -7,32 +7,32 @@
 //! code generation is involved.
 
 const std = @import("std");
-const testing = std.testing;
 const Io = std.Io;
+const testing = std.testing;
 
 const pb = @import("protobuf");
 
 pub const auth = @import("auth.zig");
 pub const client = @import("client.zig");
-pub const Client = client.Client;
-pub const Reply = client.Reply;
+pub const AuthResult = client.AuthResult;
 pub const CallOptions = client.CallOptions;
+pub const Client = client.Client;
+pub const Header = client.Header;
+pub const KeepAlive = client.KeepAlive;
 pub const OpenOptions = client.OpenOptions;
 pub const ClientOptions = client.Options;
-pub const KeepAlive = client.KeepAlive;
+pub const Reply = client.Reply;
 pub const TcpKeepAlive = client.TcpKeepAlive;
-pub const AuthResult = client.AuthResult;
-pub const Header = client.Header;
 pub const endpoint = @import("endpoint.zig");
 pub const etcdserverpb = @import("etcdserverpb.zig");
 pub const mvccpb = @import("mvccpb.zig");
 pub const range = @import("range.zig");
 pub const KeyRange = range.KeyRange;
-pub const Range = range.Range;
 pub const prefixEnd = range.prefixEnd;
+pub const Range = range.Range;
 pub const watch = @import("watch.zig");
-pub const Watcher = watch.Watcher;
 pub const WatchOptions = watch.Options;
+pub const Watcher = watch.Watcher;
 
 test {
     _ = auth;

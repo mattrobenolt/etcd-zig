@@ -2,11 +2,11 @@
 //! taking the direct path and a hostname going through the resolver.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const Io = std.Io;
 const math = std.math;
 const mem = std.mem;
 const testing = std.testing;
+const builtin = @import("builtin");
 
 const posix = @import("stdx").posix;
 
@@ -145,20 +145,20 @@ pub const Endpoint = struct {
 };
 
 test "IPv4 endpoint" {
-    const endpoint = try Endpoint.parse("127.0.0.1:2379");
+    const endpoint: Endpoint = try .parse("127.0.0.1:2379");
     try testing.expectEqualStrings("127.0.0.1", endpoint.host);
     try testing.expectEqual(@as(u16, 2379), endpoint.port);
     try testing.expectEqualStrings("127.0.0.1:2379", endpoint.authority);
 }
 
 test "bracketed IPv6 endpoint" {
-    const endpoint = try Endpoint.parse("[::1]:2379");
+    const endpoint: Endpoint = try .parse("[::1]:2379");
     try testing.expectEqual(@as(u16, 2379), endpoint.port);
     try testing.expectEqualStrings("[::1]:2379", endpoint.authority);
 }
 
 test "hostname endpoint" {
-    const endpoint = try Endpoint.parse("etcd.example.com:2379");
+    const endpoint: Endpoint = try .parse("etcd.example.com:2379");
     try testing.expectEqualStrings("etcd.example.com", endpoint.host);
     try testing.expectEqual(@as(u16, 2379), endpoint.port);
 }
@@ -182,7 +182,7 @@ test "connect sets TCP_NODELAY" {
     const text = try mem.print(&endpoint_buffer, "127.0.0.1:{d}", .{
         listener.socket.address.getPort(),
     });
-    const endpoint = try Endpoint.parse(text);
+    const endpoint: Endpoint = try .parse(text);
 
     const stream = try endpoint.connect(testing.io);
     defer stream.close(testing.io);

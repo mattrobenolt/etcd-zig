@@ -10,8 +10,8 @@
 //! `Client.authenticate` performs the exchange and stores the token.
 
 const std = @import("std");
-const mem = std.mem;
 const crypto = std.crypto;
+const mem = std.mem;
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
 

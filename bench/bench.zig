@@ -75,7 +75,7 @@ fn benchWatch(
     client: *etcd.Client,
     iterations: u32,
 ) !void {
-    var watcher = try etcd.Watcher.init(gpa, io, endpoint, .{
+    var watcher: etcd.Watcher = try .init(gpa, io, endpoint, .{
         .target = .{ .single = default_key },
     });
     defer watcher.deinit();

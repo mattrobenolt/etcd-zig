@@ -90,7 +90,7 @@ test "integration: watch delivers put and delete events" {
     try connect(&client);
     defer client.deinit();
 
-    var watcher = try etcd.Watcher.init(gpa, testing.io, config.endpoint, .{
+    var watcher: etcd.Watcher = try .init(gpa, testing.io, config.endpoint, .{
         .target = .{ .prefix = "integration/watch/" },
     });
     defer watcher.deinit();
@@ -213,7 +213,7 @@ test "integration: authenticate and call with a token" {
 }
 
 test "integration: stop unblocks an idle watch" {
-    var watcher = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+    var watcher: etcd.Watcher = try .init(testing.allocator, testing.io, config.endpoint, .{
         .target = .{ .prefix = "integration/stop/" },
     });
     defer watcher.deinit();
@@ -232,11 +232,13 @@ test "integration: stop unblocks an idle watch" {
             var threaded: Io.Threaded = .init_single_threaded;
             defer threaded.deinit();
             const io = threaded.io();
-            io.sleep(.fromNanoseconds(100 * std.time.ns_per_ms), .awake) catch {};
+            io.sleep(.fromNanoseconds(100 * std.time.ns_per_ms), .awake) catch |err| {
+                std.log.warn("stopper sleep failed: {s}", .{@errorName(err)});
+            };
             w.stop(io);
         }
     };
-    const stopper = try std.Thread.spawn(.{}, Stopper.run, .{&watcher});
+    const stopper: std.Thread = try .spawn(.{}, Stopper.run, .{&watcher});
 
     // A response may already be queued when stop() fires. Drain it and
     // require the next call to observe the stop.
@@ -260,7 +262,7 @@ test "integration: stop unblocks an idle watch" {
 }
 
 test "integration: quiet watch receives client-driven progress probes" {
-    var watcher = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+    var watcher: etcd.Watcher = try .init(testing.allocator, testing.io, config.endpoint, .{
         .target = .{ .prefix = "integration/progress-probe/" },
         .progress_interval = try .init(try .fromMilliseconds(150)),
         .progress_timeout = .fromSecondsComptime(2),
@@ -376,7 +378,7 @@ test "integration: watch replays history larger than the gRPC message limit" {
 
     const revisions = try putKeys(&client, prefix, count, &value);
 
-    var watcher = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+    var watcher: etcd.Watcher = try .init(testing.allocator, testing.io, config.endpoint, .{
         .target = .{ .prefix = prefix },
         .start_revision = revisions.first,
     });
@@ -399,7 +401,7 @@ test "integration: watch resumes after the last delivered event of a catch-up ba
 
     const revisions = try putKeys(&client, prefix, count, "v");
 
-    var watcher = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+    var watcher: etcd.Watcher = try .init(testing.allocator, testing.io, config.endpoint, .{
         .target = .{ .prefix = prefix },
         .start_revision = revisions.first,
     });
@@ -421,7 +423,7 @@ test "integration: watch resumes after the last delivered event of a catch-up ba
 
     // A reconnect starts at lastRevision() + 1, so a watch from there must see
     // exactly the rest. The sentinel ends the read even if history was skipped.
-    var resumed = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+    var resumed: etcd.Watcher = try .init(testing.allocator, testing.io, config.endpoint, .{
         .target = .{ .prefix = prefix },
         .start_revision = watcher.lastRevision() + 1,
     });
@@ -444,7 +446,7 @@ test "integration: watch reports a message over its limit as MessageTooLarge" {
 
     const revisions = try putKeys(&client, prefix, 2, &value);
 
-    var watcher = try etcd.Watcher.init(testing.allocator, testing.io, config.endpoint, .{
+    var watcher: etcd.Watcher = try .init(testing.allocator, testing.io, config.endpoint, .{
         .target = .{ .prefix = prefix },
         .start_revision = revisions.first,
         .message_limit = 64 * 1024,

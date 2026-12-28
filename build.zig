@@ -72,8 +72,7 @@ pub fn build(b: *std.Build) void {
 
     // The test runner and the integration harness are dev-only. Both are
     // lazy dependencies so a consumer of the package never fetches them.
-    const testingx_dep = b.lazyDependency("testingx", .{ .target = target }) orelse
-        return;
+    const testingx_dep = b.dependencyLazy("testingx", .{ .target = target }) catch return;
     const test_runner: std.Build.Step.Compile.TestRunner = .{
         .path = testingx_dep.path("src/runner.zig"),
         .mode = .simple,
