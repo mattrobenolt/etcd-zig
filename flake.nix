@@ -6,10 +6,21 @@
       url = "github:mattrobenolt/nixpkgs";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Only for baskingspot-lint (the shared ast-grep house rules). The Zig
+    # toolchain stays nixpkgs' zig_0_17.
+    baskingspot = {
+      url = "github:baskingspot/nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    inputs@{ flake-parts, mattware, ... }:
+    inputs@{
+      flake-parts,
+      mattware,
+      baskingspot,
+      ...
+    }:
     flake-parts.lib.mkFlake { inherit inputs; } {
       systems = [
         "x86_64-linux"
@@ -28,12 +39,15 @@
           devShells.default = pkgs.mkShell {
             packages = with pkgs; [
               etcd
+              openssl.dev
+              openssl.out
+              pkg-config
               protobuf
               zig_0_17
               zls_0_17
               ziglint
               zigdoc
-            ];
+            ] ++ [ baskingspot.packages.${system}.baskingspot-lint ];
 
             shellHook = ''
               unset NIX_CFLAGS_COMPILE
